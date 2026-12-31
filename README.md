@@ -20,7 +20,7 @@ where Muse can answer it.
 Good night is only one example. A switch can say anything you would type to Muse, and the block is ordinary Ruby: put
 together a message from what your program knows, or drive the hardware on your board at the same time.
 
-The repository is a complete firmware for an ESP32-S3 board. It combines two libraries for
+The repository is a complete firmware for an ESP32-S3 board. It combines two mrbgems, libraries built into
 [PicoRuby](https://github.com/picoruby/picoruby), the small Ruby for microcontrollers:
 [picoruby-homekit](https://github.com/minishibakobo/picoruby-homekit) for the switches and
 [picoruby-muse](https://github.com/minishibakobo/picoruby-muse) for Muse.
@@ -43,7 +43,7 @@ The repository is a complete firmware for an ESP32-S3 board. It combines two lib
 ```sh
 git clone https://github.com/minishibakobo/picoruby-homekit-muse-example
 cd picoruby-homekit-muse-example
-picorake setup    # downloads PicoRuby, the two libraries and the SDKs they use into build/
+picorake setup    # downloads PicoRuby, the two mrbgems and the SDKs they use into build/
 picorake build    # builds the firmware with app.rb in it
 ```
 
