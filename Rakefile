@@ -5,8 +5,9 @@ SOURCES = {
   "R2P2-ESP32" => ["https://github.com/picoruby/R2P2-ESP32.git", "bdb575aeeb61292dfe5a0b007968599a63700b90"],
   "esp-homekit-sdk" => ["https://github.com/espressif/esp-homekit-sdk.git", "7aba0cf7804daf427142bc9be2f8285dc8f6491a"],
   "muse-gadget-sdk" => ["https://github.com/meta/muse-gadget-sdk.git", "ce40d732c8a7ba7da31df236a5d8372e81035efa"],
-  "picoruby-homekit" => ["https://github.com/minishibakobo/picoruby-homekit.git", "e3a060e65491590b4bad2447e09ebcb97fd67504"],
-  "picoruby-muse" => ["https://github.com/minishibakobo/picoruby-muse.git", "f36a8cecb8919254d37f434c56c2a5c746ba1c17"]
+  "picoruby-homekit" => ["https://github.com/minishibakobo/picoruby-homekit.git", "8dda6a088f5c8a4b599d3e19245d1bc63c73c9d4"],
+  "picoruby-muse" => ["https://github.com/minishibakobo/picoruby-muse.git", "339b1bdf6acdfa2c5e5edf0216864e6f0eea2159"],
+  "boardless" => ["https://github.com/minishibakobo/boardless.git", "ebc2f2bdbd9f8dc623fd98660f933e3e9183d0a4"]
 }
 MUSE_EXAMPLE = "#{WORK}/picoruby-muse/example"
 
@@ -21,7 +22,7 @@ def board(*arguments)
   ruby "#{MUSE_EXAMPLE}/board.rb", *arguments
 end
 
-desc "Download PicoRuby, the two mrbgems and the two SDKs into build/"
+desc "Download PicoRuby, the two mrbgems, the two SDKs and boardless into build/"
 task :setup do
   mkdir_p WORK
   SOURCES.each { |name, source| checkout "#{WORK}/#{name}", *source }
@@ -71,4 +72,62 @@ namespace :token do
 
   desc "Give the board the SDK token in the Keychain"
   task(:give) { board "give-token" }
+end
+
+# Homebrew keeps OpenSSL out of the compiler's sight, and PicoRuby for the computer links it
+def openssl
+  return {} unless RUBY_PLATFORM.include?("darwin")
+  prefix = IO.popen(["brew", "--prefix", "openssl"]) { |io| io.read }.chomp
+  { "CPATH" => "#{prefix}/include", "LIBRARY_PATH" => "#{prefix}/lib" }
+end
+
+desc "Check app.rb with a pretend HomeKit and a pretend Muse, without a board or ESP-IDF"
+task :test do
+  picoruby = "#{WORK}/R2P2-ESP32/components/picoruby-esp32/picoruby"
+  abort "run picorake setup first" unless File.directory?("#{picoruby}/mrbgems")
+  vm = "#{WORK}/picotest/picoruby-test/bin/picoruby"
+  unless File.exist?(vm)
+    cruby = RbConfig::CONFIG["bindir"]
+    env = { "PATH" => "#{cruby}:#{ENV["PATH"]}", "LC_ALL" => "C.UTF-8", "MRUBY_CONFIG" => "picoruby-test", "MRUBY_BUILD_DIR" => "#{WORK}/picotest" }.merge(openssl)
+    sh env, "#{cruby}/bundle", "install", chdir: picoruby
+    sh env, "#{cruby}/rake", chdir: picoruby
+  end
+  ruby "test/picotest.rb", picoruby, vm
+end
+
+namespace :test do
+  desc "Run app.rb and test/lamp_app.rb in QEMU, with a pretend iPhone and a pretend Muse (needs ESP-IDF v5.5.4)"
+  task :qemu do
+    picoruby = "#{WORK}/R2P2-ESP32/components/picoruby-esp32/picoruby"
+    abort "run picorake setup first" unless File.directory?("#{picoruby}/mrbgems")
+    cruby = RbConfig::CONFIG["bindir"]
+    idf = ENV["IDF_EXPORT_QEMU"] || "#{ENV["HOME"]}/esp/esp-idf-v5.5.4/export.sh"
+    out = "#{WORK}/qemu"
+    homekit = "#{WORK}/picoruby-homekit"
+    env = {
+      "PATH" => "#{cruby}:#{ENV["PATH"]}", "LC_ALL" => "C.UTF-8", "R2P2" => "#{WORK}/R2P2-ESP32", "PICORB_VM" => "mruby",
+      "HOMEKIT_SDK" => "#{WORK}/esp-homekit-sdk", "HOMEKIT_GEM" => homekit, "MUSE_GEM" => "#{WORK}/picoruby-muse",
+      "MUSE_CJSON_DIR" => "#{File.dirname(idf)}/components/json/cJSON", "IDF_TARGET" => "esp32s3",
+      "PICORUBY_EXTRA_GEMS" => "#{__dir__}/test/firmware/gems.rb", "STORAGE_DIR" => "#{WORK}/qemu.storage"
+    }.merge(openssl)
+    unless File.exist?("#{picoruby}/bin/mrbc")
+      sh env, "#{cruby}/bundle", "install", chdir: picoruby
+      sh env, "#{cruby}/rake", chdir: picoruby
+    end
+    config = "#{WORK}/R2P2-ESP32/components/picoruby-esp32/build_config/xtensa-esp-picoruby.rb"
+    unless File.read(config).include?("PICORUBY_EXTRA_GEMS")
+      File.open(config, "a") { |file| file.write("\nload ENV['PICORUBY_EXTRA_GEMS'] if ENV['PICORUBY_EXTRA_GEMS']\n") }
+    end
+    rm_rf "#{picoruby}/build/esp32-picoruby"
+    rm_f "#{out}/sdkconfig"
+    mkdir_p "#{WORK}/qemu.storage/home"
+    defaults = "#{homekit}/example/firmware/sdkconfig.defaults;#{WORK}/boardless/firmware/sdkconfig.qemu"
+    { "app" => "app.rb", "lamp" => "test/lamp_app.rb" }.each do |name, program|
+      sh "#{picoruby}/bin/mrbc", "-o", "#{WORK}/qemu.storage/home/app.mrb", program
+      sh env, "bash", "-c", '. "$1" >/dev/null && shift && exec idf.py "$@"', "idf", idf,
+         "-C", "#{__dir__}/test/firmware", "-B", out, "-DSDKCONFIG=#{out}/sdkconfig",
+         "-DSDKCONFIG_DEFAULTS=#{defaults}", "-DPICORB_VM=mruby", "build"
+      ruby "test/check.rb", out, name
+    end
+  end
 end

@@ -43,7 +43,7 @@ The repository is a complete firmware for an ESP32-S3 board. It combines two mrb
 ```sh
 git clone https://github.com/minishibakobo/picoruby-homekit-muse-example
 cd picoruby-homekit-muse-example
-picorake setup    # downloads PicoRuby, the two mrbgems and the SDKs they use into build/
+picorake setup    # downloads PicoRuby, the two mrbgems, their SDKs and boardless into build/
 picorake build    # builds the firmware with app.rb in it
 ```
 
@@ -130,10 +130,48 @@ HomeKit::Accessory.new("PicoRuby", away, focus, setup_code: "111-22-333").run
 - Your program and its data have 56 KB of RAM, and this example uses most of it. The DualKey has little more to give. On a
   board with PSRAM, raise `CONFIG_MUSE_RUBY_HEAP_KB` in [`firmware/sdkconfig.homekit`](firmware/sdkconfig.homekit).
 
+### Let Muse change a switch
+
+Muse can turn things on and off too, with a command that you write. Call `update` in it, and the Home app shows the change:
+
+```ruby
+lamp = HomeKit::Switch.new("Lamp")
+
+Muse.command("lamp.set", "Turn the lamp on or off. Returns on.", required: { "on" => "boolean" }) do |params|
+  # turn your lamp on or off here
+  lamp.update(params["on"])
+  { "on" => params["on"] }
+end
+```
+
+`update` changes only what the Home app shows. It does not run the `on` and `off` blocks of the switch.
+
+[`test/lamp_app.rb`](test/lamp_app.rb) is a whole program for one lamp. Its last lines let the Home app and Muse take turns, so
+use them in place of `HomeKit::Accessory.new(...).run`. It has not run on a board yet.
+
+### Learn more
+
 The READMEs of [picoruby-homekit](https://github.com/minishibakobo/picoruby-homekit#usage) and
 [picoruby-muse](https://github.com/minishibakobo/picoruby-muse#send-a-message-to-muse) describe everything you can write.
 
 The board keeps the Wi-Fi password and the token unencrypted. Before you give it away, repeat step 2.
+
+### Test it without a board
+
+```sh
+picorake test         # the programs only, on your computer
+picorake test:qemu    # the programs in a test firmware, in QEMU
+```
+
+`test:qemu` runs the firmware with [boardless](https://github.com/minishibakobo/boardless). Both check
+[`app.rb`](app.rb) and [`test/lamp_app.rb`](test/lamp_app.rb) with a pretend iPhone and a pretend Muse. Nothing is sent
+to Muse, and you need no token. If you change `app.rb`, change what [`test/app_test.rb`](test/app_test.rb) and
+[`test/check.rb`](test/check.rb) expect.
+
+`test` needs no ESP-IDF. On a Mac, both need OpenSSL from Homebrew: `brew install openssl`. `test:qemu` needs ESP-IDF v5.5.4,
+not v6.0.3, in `~/esp/esp-idf-v5.5.4`. If yours is somewhere else, set `IDF_EXPORT_QEMU` to the path of its `export.sh`. The
+test firmware has the two mrbgems but not the Muse Gadget SDK, so it does not test pairing with Muse, Wi-Fi or the memory of
+your board.
 
 ### On another ESP32-S3 board
 
